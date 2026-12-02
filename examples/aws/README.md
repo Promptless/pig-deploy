@@ -60,3 +60,9 @@ internal scheme if all enrolled hosts can reach the private endpoint. Claude Tag
 needs a public HTTPS endpoint; see [cloud agent ingress](../../CONTRACT.md#https-ingress).
 Point the hostname's DNS record at the provisioned ALB after its targets are healthy, then
 verify HTTPS with the hostname before enrolling a host.
+
+### PostgreSQL 18 hybrid TLS
+
+Set `postgres_version = "18"` for a new database to prefer X25519MLKEM768 for TLS 1.3. Clients that support only the default classical groups can still connect. Verify the selected group from the analyzer network using a hybrid-capable TLS client and the RDS CA bundle. [RDS key exchange groups](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/PostgreSQL.Concepts.General.SSL.html)
+
+For an existing database, first rehearse the upgrade against a restored snapshot, including extension compatibility, the analyzer login and a trace write/read. Check the upgrade target in the deployment region. Set `allow_major_version_upgrade = true` alongside the target version only for the approved change, review the parameter group replacement and engine change, and plan for a restart during maintenance. Reset the flag after the upgrade. Recovery from a major upgrade requires restoring a separate database and redirecting clients.

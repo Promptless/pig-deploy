@@ -47,13 +47,19 @@ variable "postgres_password" {
   sensitive   = true
 }
 
+variable "allow_major_version_upgrade" {
+  type        = bool
+  description = "Allow the requested PostgreSQL major version change during the RDS maintenance window."
+  default     = false
+}
+
 variable "postgres_version" {
   type        = string
   description = "Supported PostgreSQL major version."
   default     = "16"
   validation {
-    condition     = contains(["15", "16", "17"], var.postgres_version)
-    error_message = "This release supports PostgreSQL 15, 16, or 17; confirm regional availability."
+    condition     = contains(["15", "16", "17", "18"], var.postgres_version)
+    error_message = "This release supports PostgreSQL 15, 16, 17, or 18; confirm regional availability."
   }
 }
 

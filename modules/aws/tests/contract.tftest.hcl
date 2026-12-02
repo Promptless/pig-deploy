@@ -44,3 +44,19 @@ run "reject_escaping_prefix" {
   variables { trace_prefix = "../other" }
   expect_failures = [var.trace_prefix]
 }
+
+run "hybrid_tls_on_postgres_18" {
+  command = plan
+  variables {
+    postgres_version            = "18"
+    allow_major_version_upgrade = true
+  }
+  assert {
+    condition = (
+      aws_db_parameter_group.postgres.family == "postgres18" &&
+      contains(aws_db_parameter_group.postgres.parameter, { name = "ssl_groups", value = "X25519MLKEM768:prime256v1:X25519", apply_method = "immediate" }) &&
+      aws_db_instance.postgres.allow_major_version_upgrade && !aws_db_instance.postgres.apply_immediately
+    )
+    error_message = "PostgreSQL 18 must prefer hybrid TLS and schedule an approved upgrade for maintenance."
+  }
+}

@@ -112,7 +112,7 @@ resource "aws_db_parameter_group" "postgres" {
     for_each = var.postgres_version == "18" ? [1] : []
     content {
       name         = "ssl_groups"
-      value        = "X25519MLKEM768:prime256v1:X25519"
+      value        = "X25519MLKEM768,prime256v1,X25519"
       apply_method = "immediate"
     }
   }
@@ -143,8 +143,8 @@ resource "aws_db_instance" "postgres" {
   final_snapshot_identifier   = "${var.name}-final"
   copy_tags_to_snapshot       = true
   auto_minor_version_upgrade  = true
-  allow_major_version_upgrade = var.allow_major_version_upgrade
-  apply_immediately           = false
+  allow_major_version_upgrade = var.apply_major_upgrade_now
+  apply_immediately           = var.apply_major_upgrade_now
   tags                        = var.tags
   lifecycle { prevent_destroy = true }
 }

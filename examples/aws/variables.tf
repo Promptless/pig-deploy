@@ -47,9 +47,9 @@ variable "postgres_password" {
   sensitive   = true
 }
 
-variable "allow_major_version_upgrade" {
+variable "apply_major_upgrade_now" {
   type        = bool
-  description = "Allow the requested PostgreSQL major version change during the RDS maintenance window."
+  description = "Apply an approved major upgrade and any pending RDS modifications immediately. Set only inside the rehearsed change window."
   default     = false
 }
 

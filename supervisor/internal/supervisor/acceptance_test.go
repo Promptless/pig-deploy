@@ -39,8 +39,10 @@ func TestAcceptanceRetryDelayDoublesToHourlyCap(t *testing.T) {
 			t.Fatalf("failures %d: got %s, want %s", failures, got, want)
 		}
 	}
-	if got := AcceptanceRetryDelay(10_000, "AwaitingCanonicalAcceptance"); got != 2*time.Minute {
-		t.Fatalf("waiting for first trace: got %s", got)
+	for failures, want := range []time.Duration{2 * time.Minute, 4 * time.Minute, 8 * time.Minute, 15 * time.Minute, 15 * time.Minute} {
+		if got := AcceptanceRetryDelay(failures, "AwaitingCanonicalAcceptance"); got != want {
+			t.Fatalf("waiting for first trace after %d failures: got %s, want %s", failures, got, want)
+		}
 	}
 	if got := AcceptanceRetryDelay(10_000, ""); got != time.Hour {
 		t.Fatalf("large failure count: got %s", got)

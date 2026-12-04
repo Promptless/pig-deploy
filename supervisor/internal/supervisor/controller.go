@@ -85,19 +85,20 @@ func acceptanceCondition(status Obj, digest, hash string, generation int, now ti
 }
 
 // AcceptanceRetryDelay doubles the two-minute retry with each consecutive
-// failure up to one hour. An installation awaiting its first trace checks every two minutes.
+// failure. Waiting for the first trace caps the delay at fifteen minutes.
 func AcceptanceRetryDelay(failures int, reason string) time.Duration {
+	limit := time.Hour
 	if reason == "AwaitingCanonicalAcceptance" {
-		return 2 * time.Minute
+		limit = 15 * time.Minute
 	}
 	delay := 2 * time.Minute
 	for range failures {
-		if delay >= time.Hour {
+		if delay >= limit {
 			break
 		}
 		delay *= 2
 	}
-	return min(delay, time.Hour)
+	return min(delay, limit)
 }
 
 // JobFailureReason returns the bounded reason a deployment command wrote to its

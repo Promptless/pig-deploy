@@ -270,8 +270,8 @@ reached its deadline, leaves `AwaitingCanonicalAcceptance`. Failed checks retry
 after two minutes, doubling with each consecutive failure up to hourly, so an
 installation with analysis deliberately off is checked hourly. A successful
 check resets the backoff and is rechecked hourly. A Job that explicitly reports
-`AwaitingCanonicalAcceptance` retries every two minutes so enrollment feedback
-stays timely. Each release or configuration change starts a fresh retry schedule.
+`AwaitingCanonicalAcceptance` caps the retry interval at fifteen minutes while
+waiting for the first analyzed trace. Each release or configuration change starts a fresh retry schedule.
 
 ## Manual chart
 

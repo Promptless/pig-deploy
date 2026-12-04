@@ -60,3 +60,9 @@ internal scheme if all enrolled hosts can reach the private endpoint. Claude Tag
 needs a public HTTPS endpoint; see [cloud agent ingress](../../CONTRACT.md#https-ingress).
 Point the hostname's DNS record at the provisioned ALB after its targets are healthy, then
 verify HTTPS with the hostname before enrolling a host.
+
+### PostgreSQL 18 hybrid TLS
+
+Set `postgres_version = "18"` for a new database to prefer X25519MLKEM768 for TLS 1.3. Clients that support only the default classical groups can still connect. The analyzer also needs a hybrid-capable TLS stack. Rehearse with the release image and RDS CA bundle against a disposable PostgreSQL 18 instance offering only X25519MLKEM768. Verify a TLS 1.3 connection with hostname validation and an authenticated trace write/read. The [analyzer acceptance probe](https://github.com/Promptless/promptless/pull/6891) exercises this path. [RDS key exchange groups](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/PostgreSQL.Concepts.General.SSL.html)
+
+For an existing database, first rehearse the upgrade against a restored snapshot, including extension compatibility, the analyzer login and a trace write/read. Check the upgrade target in the deployment region. Inspect RDS `PendingModifiedValues` and include every pending change in the approval. During the approved downtime, set the target version and `apply_major_upgrade_now = true`, inspect the plan, then apply. RDS starts the upgrade immediately, so Terraform can release the old parameter group after the instance finishes switching families. Reset the flag once the instance is available, confirm its engine version and attached group, then repeat the analyzer checks. Major-version recovery requires restoring a separate database and redirecting clients. [RDS modification timing](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/USER_ModifyInstance.ApplyImmediately.html)

@@ -41,7 +41,9 @@ failures in `status.acceptanceFailures` to back off retries from two minutes to
 hourly. The one recorded reconciliation that observes a newly failed acceptance
 Job (`test_acceptance_deadline_without_pods_schedules_new_check`, which has no
 Pods) includes that Pod list and failure count. Go unit tests cover reported
-reasons and the backoff schedule.
+reasons and the backoff schedule. Transition records drop the previous release
+or configuration’s acceptance timer. The Secret rotation case also supplies a
+previous failure reason and count to verify both clear.
 
 The baseline tests generate UUIDs, so new captures are behaviorally equivalent
 rather than byte-for-byte reproducible. `pig_capture.py` is a baseline-only

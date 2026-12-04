@@ -85,8 +85,11 @@ func acceptanceCondition(status Obj, digest, hash string, generation int, now ti
 }
 
 // AcceptanceRetryDelay doubles the two-minute retry with each consecutive
-// failed acceptance check, up to the hourly recheck of an accepted release.
-func AcceptanceRetryDelay(failures int) time.Duration {
+// failure up to one hour. An installation awaiting its first trace checks every two minutes.
+func AcceptanceRetryDelay(failures int, reason string) time.Duration {
+	if reason == "AwaitingCanonicalAcceptance" {
+		return 2 * time.Minute
+	}
 	delay := 2 * time.Minute
 	for range failures {
 		if delay >= time.Hour {
@@ -300,6 +303,11 @@ func (c *Controller) reconcile(ctx context.Context, d Obj, population int, now t
 			status["targetVersion"] = nil
 			status["phase"] = "preflight"
 		}
+	}
+	if selected.Digest != currentDigest || hash != str(status, "configurationHash") {
+		delete(status, "acceptanceNextCheck")
+		delete(status, "acceptanceFailures")
+		delete(status, "acceptanceFailureReason")
 	}
 	acceptanceCondition(status, selected.Digest, hash, generation, now)
 	if selected.Digest == currentDigest && str(status, "targetDigest") == "" && str(status, "phase") == "complete" && str(status, "configurationHash") == hash {
@@ -777,13 +785,14 @@ func (c *Controller) acceptance(ctx context.Context, d Obj, spec DeploymentSpec,
 				if err != nil {
 					return err
 				}
-				if reason := JobFailureReason(pods); reason != "" {
+				reason := JobFailureReason(pods)
+				if reason != "" {
 					status["acceptanceFailureReason"] = reason
 				} else {
 					delete(status, "acceptanceFailureReason")
 				}
 				failures := number(status, "acceptanceFailures")
-				delay = AcceptanceRetryDelay(failures)
+				delay = AcceptanceRetryDelay(failures, reason)
 				status["acceptanceFailures"] = failures + 1
 			}
 			status["acceptanceNextCheck"] = timestamp(now.Add(delay))

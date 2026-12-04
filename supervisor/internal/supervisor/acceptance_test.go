@@ -35,11 +35,14 @@ func terminatedPod(message string) Obj {
 func TestAcceptanceRetryDelayDoublesToHourlyCap(t *testing.T) {
 	expected := []time.Duration{2 * time.Minute, 4 * time.Minute, 8 * time.Minute, 16 * time.Minute, 32 * time.Minute, time.Hour, time.Hour}
 	for failures, want := range expected {
-		if got := AcceptanceRetryDelay(failures); got != want {
+		if got := AcceptanceRetryDelay(failures, "AnalysisNotAllowed"); got != want {
 			t.Fatalf("failures %d: got %s, want %s", failures, got, want)
 		}
 	}
-	if got := AcceptanceRetryDelay(10_000); got != time.Hour {
+	if got := AcceptanceRetryDelay(10_000, "AwaitingCanonicalAcceptance"); got != 2*time.Minute {
+		t.Fatalf("waiting for first trace: got %s", got)
+	}
+	if got := AcceptanceRetryDelay(10_000, ""); got != time.Hour {
 		t.Fatalf("large failure count: got %s", got)
 	}
 }

@@ -25,6 +25,11 @@
       "version": "0.3.6",
       "url": "https://raw.githubusercontent.com/Promptless/pig-deploy/eea0d026db3cd096b1b29837f175f6b251e9b425/catalog/releases/0.3.6.json",
       "sha256": "a4eafe78f13c7748d446fa149f60a4071a92cfb276d3ca7a8e4c98cca32af977"
+    },
+    {
+      "version": "0.3.7",
+      "url": "https://raw.githubusercontent.com/Promptless/pig-deploy/9a9b0e61fc7d65c9b0ba535ec61dd44f745bfb65/catalog/releases/0.3.7.json",
+      "sha256": "698e850fef379147bab8edcb098230e4a59ac8d0ee50593f80ba6c5598c172de"
     }
   ]
 }

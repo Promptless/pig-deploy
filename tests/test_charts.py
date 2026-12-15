@@ -1,5 +1,6 @@
 """Render actual charts and verify identities, TLS mounts, traffic and RBAC boundaries."""
 
+import json
 import subprocess
 from pathlib import Path
 
@@ -69,10 +70,58 @@ def test_manual_chart_isolates_migration_credentials_and_checks_storage_readines
     assert serving["startupProbe"]["httpGet"]["path"] == "/healthz"
 
 
+def test_manual_secret_precedes_migration(worker_values: dict[str, object], tmp_path: Path) -> None:
+    """Helm must create the credentials before starting a migration on install or upgrade."""
+    worker_values["secrets"] = {
+        "create": True,
+        "installToken": "test-install-token",
+        "customerPostgresDsn": "test-postgres-dsn",
+    }
+    docs = render("pig-trace-analyzer", worker_values, tmp_path)
+    secret = next(doc for doc in docs if doc["kind"] == "Secret")
+    job = next(doc for doc in docs if doc["kind"] == "Job")
+    secret_hooks = secret["metadata"]["annotations"]
+    job_hooks = job["metadata"]["annotations"]
+    for hooks in (secret_hooks, job_hooks):
+        assert set(hooks["helm.sh/hook"].split(",")) == {"pre-install", "pre-upgrade"}
+    assert int(secret_hooks["helm.sh/hook-weight"]) < int(job_hooks["helm.sh/hook-weight"])
+    migration = job["spec"]["template"]["spec"]["containers"][0]
+    env = {entry["name"]: entry for entry in migration["env"]}
+    assert env["PIG_CUSTOMER_POSTGRES_DSN"]["valueFrom"]["secretKeyRef"] == {
+        "name": secret["metadata"]["name"],
+        "key": "customer-postgres-dsn",
+    }
+
+
+def test_manual_workload_security(worker_values: dict[str, object], tmp_path: Path) -> None:
+    """Both workloads run under the image identity with writable scratch space on a read-only root."""
+    docs = render("pig-trace-analyzer", worker_values, tmp_path)
+    for kind in ("Deployment", "Job"):
+        workload = next(doc for doc in docs if doc["kind"] == kind)
+        pod = workload["spec"]["template"]["spec"]
+        assert pod["securityContext"] == {
+            "runAsNonRoot": True,
+            "runAsUser": 10001,
+            "runAsGroup": 10001,
+            "fsGroup": 10001,
+            "seccompProfile": {"type": "RuntimeDefault"},
+        }
+        container = pod["containers"][0]
+        assert container["securityContext"] == {
+            "allowPrivilegeEscalation": False,
+            "readOnlyRootFilesystem": True,
+            "capabilities": {"drop": ["ALL"]},
+        }
+        assert {"name": "tmp", "emptyDir": {}} in pod["volumes"]
+        assert {"name": "tmp", "mountPath": "/tmp"} in container["volumeMounts"]
+
+
 def test_manual_gateway_is_disabled_by_default(worker_values, tmp_path):
     docs = render("pig-trace-analyzer", worker_values, tmp_path)
     assert not any(doc["kind"] == "Ingress" for doc in docs)
-    assert next(doc for doc in docs if doc["kind"] == "Service")["spec"]["type"] == "ClusterIP"
+    service = next(doc for doc in docs if doc["kind"] == "Service")
+    assert service["spec"]["type"] == "ClusterIP"
+    assert not any(port["name"].startswith("otlp-") for port in service["spec"]["ports"])
 
 
 @pytest.mark.parametrize("secret_name", ["pig-tls", None])
@@ -190,17 +239,23 @@ def test_manual_runtime_override_reaches_analyzer_and_migration(worker_values, t
 
 
 @pytest.mark.parametrize("activation_at", ["", "2026-09-21T00:00:00Z"])
-@pytest.mark.parametrize("authentication", ["api_key", "aws_sigv4"])
+@pytest.mark.parametrize(
+    "provider,authentication,base_url",
+    [
+        ("openai", "api_key", "https://api.openai.com/v1"),
+        ("azure_openai", "api_key", "https://acme.openai.azure.com/openai/v1"),
+        ("aws_bedrock", "api_key", "https://bedrock-mantle.us-east-1.api.aws/v1"),
+        ("aws_bedrock", "aws_sigv4", "https://bedrock-mantle.us-east-1.api.aws/openai/v1"),
+    ],
+)
 def test_manual_model_access_without_repository_configuration(
-    activation_at: str, authentication: str, tmp_path: Path
+    activation_at: str, provider: str, authentication: str, base_url: str, tmp_path: Path
 ) -> None:
     """Analysis and catalog-only operation receive model access and writable mirrors."""
     model = {
-        "provider": "openai" if authentication == "api_key" else "aws_bedrock",
+        "provider": provider,
         "authentication": authentication,
-        "baseUrl": "https://api.openai.com/v1"
-        if authentication == "api_key"
-        else "https://bedrock-mantle.us-east-1.api.aws/v1",
+        "baseUrl": base_url,
         "model": "test-model",
     }
     docs = render(
@@ -230,6 +285,8 @@ def test_manual_model_access_without_repository_configuration(
     pod = deployment["spec"]["template"]["spec"]
     container = pod["containers"][0]
     env = {entry["name"]: entry for entry in container["env"]}
+    assert env["PIG_ANALYSIS_MODEL_PROVIDER"]["value"] == provider
+    assert env["PIG_ANALYSIS_MODEL_BASE_URL"]["value"] == base_url
     assert env["PIG_ANALYSIS_MODEL_NAME"]["value"] == "test-model"
     assert env["PIG_ANALYSIS_MODEL_AUTHENTICATION"]["value"] == authentication
     assert env["PIG_ANALYSIS_MIRROR_ROOT"]["value"] == "/var/lib/pig/custom-mirrors"
@@ -248,6 +305,81 @@ def test_manual_model_access_without_repository_configuration(
     else:
         assert "PIG_ANALYSIS_MODEL_API_KEY" not in env
     assert set(secret["stringData"]) == expected_keys
+
+
+def test_manual_disabled_indexing_omits_model_and_mirrors(worker_values: dict[str, object], tmp_path: Path) -> None:
+    """An idle analyzer needs neither model access nor repository storage."""
+    docs = render("pig-trace-analyzer", worker_values, tmp_path)
+    deployment = next(doc for doc in docs if doc["kind"] == "Deployment")
+    pod = deployment["spec"]["template"]["spec"]
+    container = pod["containers"][0]
+    env = {entry["name"]: entry for entry in container["env"]}
+    assert pod["terminationGracePeriodSeconds"] == 120
+    assert env["PIG_TRACE_OBJECT_S3_PREFIX"]["value"] == "trace-objects"
+    assert env["PIG_MAX_TRACE_BATCH_BYTES"]["value"] == "268435456"
+    assert env["PIG_ANALYSIS_QUIET_WINDOW_HOURS"]["value"] == "0.5"
+    assert "PIG_ANALYSIS_ACTIVATION_AT" not in env
+    assert "PIG_ANALYSIS_MIRROR_ROOT" not in env
+    assert not any(name.startswith("PIG_ANALYSIS_MODEL_") for name in env)
+    assert not any(volume["name"] == "analysis-mirrors" for volume in pod.get("volumes") or [])
+    assert not any(mount["name"] == "analysis-mirrors" for mount in container.get("volumeMounts") or [])
+
+
+def test_manual_rejects_sigv4_for_azure(worker_values: dict[str, object], tmp_path: Path) -> None:
+    """SigV4 requires a Bedrock model endpoint."""
+    worker_values["pig"]["analysis"] = {
+        "catalogEnabled": True,
+        "modelApi": {
+            "provider": "azure_openai",
+            "authentication": "aws_sigv4",
+            "baseUrl": "https://acme.openai.azure.com/openai/v1",
+            "model": "test-model",
+        },
+    }
+    with pytest.raises(subprocess.CalledProcessError) as error:
+        render("pig-trace-analyzer", worker_values, tmp_path)
+    assert "modelApi" in error.value.stdout + error.value.stderr
+
+
+def test_manual_requires_published_digest(worker_values: dict[str, object], tmp_path: Path) -> None:
+    """A manual installation must use a verified image digest."""
+    worker_values.pop("image")
+    with pytest.raises(subprocess.CalledProcessError) as error:
+        render("pig-trace-analyzer", worker_values, tmp_path)
+    assert "digest" in error.value.stdout + error.value.stderr
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+def test_manual_workload_observability(worker_values: dict[str, object], tmp_path: Path, enabled: bool) -> None:
+    """The analyzer and migration job use independently selectable telemetry."""
+    if enabled:
+        worker_values["pig"]["logLevel"] = "DEBUG"
+        worker_values["observability"] = {
+            "datadog": {"enabled": True, "env": "test"},
+            "sentry": {"enabled": True, "existingSecretName": "telemetry", "dsnKey": "worker-dsn"},
+        }
+    docs = render("pig-trace-analyzer", worker_values, tmp_path)
+    for kind in ("Deployment", "Job"):
+        resource = next(doc for doc in docs if doc["kind"] == kind)
+        template = resource["spec"]["template"]
+        container = template["spec"]["containers"][0]
+        env = {entry["name"]: entry for entry in container["env"]}
+        assert env["PIG_LOG_LEVEL"]["value"] == ("DEBUG" if enabled else "INFO")
+        assert "PIG_OTLP_INGEST_TOKEN" not in env
+        labels = template["metadata"]["labels"]
+        annotations = template["metadata"].get("annotations", {})
+        logs_key = f"ad.datadoghq.com/{container['name']}.logs"
+        if enabled:
+            assert env["DD_TRACE_ENABLED"]["value"] == "true"
+            assert labels["tags.datadoghq.com/env"] == "test"
+            assert labels["tags.datadoghq.com/service"] == "pig-trace-analyzer"
+            assert json.loads(annotations[logs_key]) == [{"source": "python", "service": "pig-trace-analyzer"}]
+            assert env["SENTRY_DSN"]["valueFrom"]["secretKeyRef"] == {"name": "telemetry", "key": "worker-dsn"}
+        else:
+            assert "tags.datadoghq.com/service" not in labels
+            assert logs_key not in annotations
+            assert "SENTRY_DSN" not in env
+            assert "DD_TRACE_ENABLED" not in env
 
 
 def test_manual_default_migration_uses_preexisting_shared_account(

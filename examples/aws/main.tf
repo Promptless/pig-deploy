@@ -10,6 +10,7 @@ module "pig" {
   postgres_database          = var.postgres_database
   postgres_user              = var.postgres_user
   postgres_password          = var.postgres_password
+  apply_major_upgrade_now    = var.apply_major_upgrade_now
   postgres_version           = var.postgres_version
   backup_retention_days      = var.backup_retention_days
   object_recovery_days       = var.object_recovery_days

@@ -45,10 +45,12 @@ jobs:
           registry_port: 5001
       - name: Build exact checkout into the disposable cluster registry
         run: |
-          docker build -f supervisor/Dockerfile -t pig-registry:5001/pig-supervisor:ci .
-          docker push pig-registry:5001/pig-supervisor:ci
-          image="$(docker inspect --format '{{index .RepoDigests 0}}' pig-registry:5001/pig-supervisor:ci)"
-          printf 'PIG_TEST_IMAGE=%s\n' "$image" >> "$GITHUB_ENV"
+          # Docker pushes over loopback. The kind nodes use the registry's container name.
+          image=127.0.0.1:5001/pig-supervisor:ci
+          docker build -f supervisor/Dockerfile -t "$image" .
+          docker push "$image"
+          repo_digest="$(docker inspect --format '{{index .RepoDigests 0}}' "$image")"
+          printf 'PIG_TEST_IMAGE=pig-registry:5001/pig-supervisor@%s\n' "${repo_digest#*@}" >> "$GITHUB_ENV"
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version-file: go.mod

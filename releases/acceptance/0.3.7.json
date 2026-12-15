@@ -1,0 +1,14 @@
+{
+  "version": "0.3.7",
+  "sourceCommit": "baf5bbf6a8030347e994efdbe2d802b13fbc3898",
+  "analyzerImage": "ghcr.io/promptless/pig-trace-analyzer@sha256:3dbdfaa37ad392fa3e88a5b44dc7562781bfd1099b43fd8db858d42a08a52824",
+  "supervisorImage": "ghcr.io/promptless/pig-supervisor@sha256:ab1e185ed06533646a5f20e9460b7d403b14ea241c79f0e85d9f6fe937418853",
+  "requirementsDigest": "6e54a80a4a4122f81184ac18eb83602d684bf27520f65cb642520be01cb0dbd9",
+  "rollbackTo": [],
+  "ownerSignOff": {
+    "approvedBy": "adit-chandra",
+    "approvedAt": "2026-12-04T21:07:06+00:00",
+    "scope": "aws-only",
+    "statement": "The release owner approved AWS-only publication and stable promotion of these exact verified 0.3.7 artifacts. Live installation, upgrades, pause/pin, blocked resume, secret rotation, supervisor self-update, recovery, and canonical analysis with hosted and Dashboard acknowledgement remain unverified. Production analysis remains disabled. Azure and GCP remain unverified. No tested rollback path is claimed."
+  }
+}

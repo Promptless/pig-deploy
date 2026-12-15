@@ -1,5 +1,6 @@
 """Render actual charts and verify identities, TLS mounts, traffic and RBAC boundaries."""
 
+import json
 import subprocess
 from pathlib import Path
 
@@ -69,10 +70,58 @@ def test_manual_chart_isolates_migration_credentials_and_checks_storage_readines
     assert serving["startupProbe"]["httpGet"]["path"] == "/healthz"
 
 
+def test_manual_secret_precedes_migration(worker_values: dict[str, object], tmp_path: Path) -> None:
+    """Helm must create the credentials before starting a migration on install or upgrade."""
+    worker_values["secrets"] = {
+        "create": True,
+        "installToken": "test-install-token",
+        "customerPostgresDsn": "test-postgres-dsn",
+    }
+    docs = render("pig-trace-analyzer", worker_values, tmp_path)
+    secret = next(doc for doc in docs if doc["kind"] == "Secret")
+    job = next(doc for doc in docs if doc["kind"] == "Job")
+    secret_hooks = secret["metadata"]["annotations"]
+    job_hooks = job["metadata"]["annotations"]
+    for hooks in (secret_hooks, job_hooks):
+        assert set(hooks["helm.sh/hook"].split(",")) == {"pre-install", "pre-upgrade"}
+    assert int(secret_hooks["helm.sh/hook-weight"]) < int(job_hooks["helm.sh/hook-weight"])
+    migration = job["spec"]["template"]["spec"]["containers"][0]
+    env = {entry["name"]: entry for entry in migration["env"]}
+    assert env["PIG_CUSTOMER_POSTGRES_DSN"]["valueFrom"]["secretKeyRef"] == {
+        "name": secret["metadata"]["name"],
+        "key": "customer-postgres-dsn",
+    }
+
+
+def test_manual_workload_security(worker_values: dict[str, object], tmp_path: Path) -> None:
+    """Both workloads run under the image identity with writable scratch space on a read-only root."""
+    docs = render("pig-trace-analyzer", worker_values, tmp_path)
+    for kind in ("Deployment", "Job"):
+        workload = next(doc for doc in docs if doc["kind"] == kind)
+        pod = workload["spec"]["template"]["spec"]
+        assert pod["securityContext"] == {
+            "runAsNonRoot": True,
+            "runAsUser": 10001,
+            "runAsGroup": 10001,
+            "fsGroup": 10001,
+            "seccompProfile": {"type": "RuntimeDefault"},
+        }
+        container = pod["containers"][0]
+        assert container["securityContext"] == {
+            "allowPrivilegeEscalation": False,
+            "readOnlyRootFilesystem": True,
+            "capabilities": {"drop": ["ALL"]},
+        }
+        assert {"name": "tmp", "emptyDir": {}} in pod["volumes"]
+        assert {"name": "tmp", "mountPath": "/tmp"} in container["volumeMounts"]
+
+
 def test_manual_gateway_is_disabled_by_default(worker_values, tmp_path):
     docs = render("pig-trace-analyzer", worker_values, tmp_path)
     assert not any(doc["kind"] == "Ingress" for doc in docs)
-    assert next(doc for doc in docs if doc["kind"] == "Service")["spec"]["type"] == "ClusterIP"
+    service = next(doc for doc in docs if doc["kind"] == "Service")
+    assert service["spec"]["type"] == "ClusterIP"
+    assert not any(port["name"].startswith("otlp-") for port in service["spec"]["ports"])
 
 
 @pytest.mark.parametrize("secret_name", ["pig-tls", None])
@@ -265,6 +314,8 @@ def test_manual_disabled_indexing_omits_model_and_mirrors(worker_values: dict[st
     pod = deployment["spec"]["template"]["spec"]
     container = pod["containers"][0]
     env = {entry["name"]: entry for entry in container["env"]}
+    assert pod["terminationGracePeriodSeconds"] == 120
+    assert env["PIG_TRACE_OBJECT_S3_PREFIX"]["value"] == "trace-objects"
     assert env["PIG_MAX_TRACE_BATCH_BYTES"]["value"] == "268435456"
     assert env["PIG_ANALYSIS_QUIET_WINDOW_HOURS"]["value"] == "0.5"
     assert "PIG_ANALYSIS_ACTIVATION_AT" not in env
@@ -308,17 +359,25 @@ def test_manual_workload_observability(worker_values: dict[str, object], tmp_pat
             "sentry": {"enabled": True, "existingSecretName": "telemetry", "dsnKey": "worker-dsn"},
         }
     docs = render("pig-trace-analyzer", worker_values, tmp_path)
-    for resource in (doc for doc in docs if doc["kind"] in {"Deployment", "Job"}):
+    for kind in ("Deployment", "Job"):
+        resource = next(doc for doc in docs if doc["kind"] == kind)
         template = resource["spec"]["template"]
         container = template["spec"]["containers"][0]
         env = {entry["name"]: entry for entry in container["env"]}
         assert env["PIG_LOG_LEVEL"]["value"] == ("DEBUG" if enabled else "INFO")
         assert "PIG_OTLP_INGEST_TOKEN" not in env
+        labels = template["metadata"]["labels"]
+        annotations = template["metadata"].get("annotations", {})
+        logs_key = f"ad.datadoghq.com/{container['name']}.logs"
         if enabled:
             assert env["DD_TRACE_ENABLED"]["value"] == "true"
-            assert template["metadata"]["labels"]["tags.datadoghq.com/env"] == "test"
+            assert labels["tags.datadoghq.com/env"] == "test"
+            assert labels["tags.datadoghq.com/service"] == "pig-trace-analyzer"
+            assert json.loads(annotations[logs_key]) == [{"source": "python", "service": "pig-trace-analyzer"}]
             assert env["SENTRY_DSN"]["valueFrom"]["secretKeyRef"] == {"name": "telemetry", "key": "worker-dsn"}
         else:
+            assert "tags.datadoghq.com/service" not in labels
+            assert logs_key not in annotations
             assert "SENTRY_DSN" not in env
             assert "DD_TRACE_ENABLED" not in env
 
